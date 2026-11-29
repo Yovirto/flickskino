@@ -1,11 +1,52 @@
-<div align="center">
+# KinoKino
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Нативное Android-приложение для поиска фильмов и сериалов через публичный suggest-API Кинопоиска и просмотра страницы тайтла на зеркале `https://fixtyflux.cfd/` внутри встроенного движка **GeckoView** с забандленным блокировщиком рекламы **uBlock Origin**.
 
-  <h1>Built with AI Studio</h2>
+## Архитектура
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Язык и UI**: Kotlin, Jetpack Compose, Material Design 3 (тёмная палитра по умолчанию: фон `#111111`, акцент `#FF3B30`, текст `#EEEEEE`).
+- **Навигация**: Navigation Compose (`search` → `player/{kpId}?type=...&title=...`, а также `about` и debug-экран `diagnostics`).
+- **Зависимости**: ручной `AppContainer` в `KinoKinoApplication` без DI-фреймворков.
+- **Сеть**: OkHttp 4.x (`timeout 20s`, 3 ретрая с exponential backoff `1s/2s/4s` для `IOException`/`429`/`5xx`, мгновенный отказ на `404`), парсинг через `kotlinx.serialization` (`ignoreUnknownKeys = true`).
+  - `KinopoiskSuggestApi` — поиск тайтлов, определение типа (`movie` / `series`) и нормализация постеров (`avatars.mds.yandex.net/.../orig`).
+  - `MirrorUrlBuilder` — формирование URL зеркала: `https://fixtyflux.cfd/film/<id>/` для фильмов и `https://fixtyflux.cfd/series/<id>/` для сериалов, с одной автоматической переподстановкой типа при ошибке загрузки.
+- **Изображения**: Coil 3 + `coil-network-okhttp`.
+- **Плеер**: `GeckoView` + `GeckoRuntime` (строгая защита от отслеживания `EtpLevel.STRICT`, поддержка полноэкранного режима и автозапуска медиа, цепочка «Назад»: fullscreen → `goBack` → выход к поиску).
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Сборка
 
-</div>
+### Локально
+
+```bash
+# При клонировании с GitHub: восстановить debug.keystore (игнорируется в .gitignore)
+base64 -d debug.keystore.base64 > debug.keystore
+
+# Опционально: скачать подписанный XPI uBlock Origin в app/src/main/assets/ublock_origin.xpi
+bash tools/update-ublock.sh
+
+# Собрать debug APK и прогнать юнит-тесты
+./gradlew assembleDebug testDebugUnitTest
+```
+
+Если файл `app/src/main/assets/ublock_origin.xpi` отсутствует, приложение всё равно соберётся и запустится, а при старте покажет однократное уведомление «Реклама не заблокирована».
+
+### CI (GitHub Actions)
+
+Workflow `.github/workflows/android.yml` запускается на `push` в `main` и вручную через `workflow_dispatch`:
+1. Загружает последний подписанный `.firefox.signed.xpi` через `bash tools/update-ublock.sh`.
+2. Выполняет `./gradlew assembleDebug testDebugUnitTest`.
+3. Публикует артефакт `KinoKino-debug-apk`.
+
+## Обновление uBlock Origin
+
+Скрипт `tools/update-ublock.sh` обращается к GitHub Releases репозитория `gorhill/uBlock`, находит последний ассет формата `uBlock0_<version>.firefox.signed.xpi` и сохраняет его в `app/src/main/assets/ublock_origin.xpi`.
+- По умолчанию пропускает загрузку, если файл уже существует (передайте `--force` для принудительного обновления).
+- При отсутствии сети или ошибке API скрипт выводит предупреждение и завершается с кодом `0`, не ломая сборку.
+
+На экране **Диагностика** (доступен только в debug-сборке по иконке жучка в верхнем правом углу) отображаются версия GeckoView, наличие `ublock_origin.xpi` и список установленных WebExtensions с их статусом `enabled`.
+
+## Юридическое замечание
+
+Приложение воспроизводит только тот контент, который пользователь может открыть самостоятельно в обычном браузере. Механизмы DRM не обходятся. Вся ответственность за выбор и просмотр контента лежит исключительно на пользователе.
+
+Встроенный блокировщик uBlock Origin распространяется по лицензии **GNU GPLv3** (автор Raymond Hill / gorhill).

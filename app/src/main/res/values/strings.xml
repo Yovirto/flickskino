@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">KinoKino</string>
+    <string name="search_placeholder">Поиск фильмов и сериалов…</string>
+    <string name="search_hint_title">Найдите фильм или сериал</string>
+    <string name="search_hint_subtitle">Введите минимум 2 символа, например «Большой куш»</string>
+    <string name="search_empty_title">Ничего не найдено</string>
+    <string name="search_empty_subtitle">Попробуйте изменить запрос или проверить название</string>
+    <string name="search_error_title">Ошибка сети</string>
+    <string name="retry_button">Повторить</string>
+    <string name="back_cd">Назад</string>
+    <string name="clear_search_cd">Очистить поиск</string>
+    <string name="about_cd">О приложении</string>
+    <string name="diagnostics_cd">Диагностика</string>
+    <string name="player_error_message">Не удалось открыть страницу фильма</string>
+    <string name="player_back_to_search">Вернуться к поиску</string>
+    <string name="ubo_not_blocked_toast">Реклама не заблокирована</string>
+    <string name="about_title">О приложении</string>
+    <string name="diagnostics_title">Диагностика (Debug)</string>
+    <string name="about_disclaimer">Приложение воспроизводит только тот контент, который пользователь может открыть самостоятельно в обычном браузере. Механизмы DRM не обходятся. Вся ответственность за выбор и просмотр контента лежит исключительно на пользователе.</string>
+    <string name="about_ubo_license">Встроенный блокировщик контента: uBlock Origin (лицензия GNU GPLv3, автор Raymond Hill / gorhill).</string>
+</resources>

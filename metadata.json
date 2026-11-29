@@ -1,0 +1,6 @@
+{
+  "name": "KinoKino",
+  "description": "Нативный каталог и поиск фильмов с плеером на GeckoView и встроенным uBlock Origin",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
