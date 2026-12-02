@@ -13,6 +13,7 @@
     <string name="diagnostics_cd">Диагностика</string>
     <string name="player_error_message">Не удалось открыть страницу фильма</string>
     <string name="player_back_to_search">Вернуться к поиску</string>
+    <string name="player_pip_cd">Картинка в картинке</string>
     <string name="ubo_not_blocked_toast">Реклама не заблокирована</string>
     <string name="about_title">О приложении</string>
     <string name="diagnostics_title">Диагностика (Debug)</string>

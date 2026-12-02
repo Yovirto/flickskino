@@ -1,36 +1,53 @@
 package com.example.ui.player
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.graphics.Rect as AndroidRect
+import android.os.Build
+import android.util.Rational
 import android.view.ViewGroup
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toAndroidRectF
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -54,6 +74,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.graphics.toRect
+import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -63,6 +86,7 @@ import com.example.gecko.GeckoManager
 import com.example.ui.theme.KinoAccent
 import com.example.ui.theme.KinoBackground
 import com.example.ui.theme.KinoOutline
+import com.example.ui.theme.KinoSurface
 import com.example.ui.theme.KinoTextPrimary
 import com.example.ui.theme.KinoTextSecondary
 import org.mozilla.geckoview.GeckoResult
@@ -80,7 +104,10 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val activity = remember(context) { context.findActivity() }
+    val activity = remember(context) { context.findComponentActivity() }
+    val isPipSupported = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
     val runtime = remember(geckoManager) {
         geckoManager.initializeRuntime()
         geckoManager.runtime
@@ -92,9 +119,13 @@ fun PlayerScreen(
 
     var canGoBack by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
     var isFullScreen by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
+    var isInPipMode by remember {
+        mutableStateOf(activity?.isInPictureInPictureMode == true)
+    }
     var loadProgress by remember(kpId, normalizedInitialType) { mutableIntStateOf(0) }
     var isLoading by remember(kpId, normalizedInitialType) { mutableStateOf(true) }
     var hasLoadError by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
+    var playerSourceRect by remember { mutableStateOf<AndroidRect?>(null) }
 
     val session = remember(runtime, kpId, normalizedInitialType) {
         if (runtime != null) GeckoSession() else null
@@ -110,6 +141,66 @@ fun PlayerScreen(
     }
 
     BackHandler(onBack = handleBack)
+
+    DisposableEffect(activity) {
+        val act = activity ?: return@DisposableEffect onDispose {}
+        val listener = Consumer<PictureInPictureModeChangedInfo> { info ->
+            isInPipMode = info.isInPictureInPictureMode
+        }
+        act.addOnPictureInPictureModeChangedListener(listener)
+        onDispose {
+            act.removeOnPictureInPictureModeChangedListener(listener)
+        }
+    }
+
+    val shouldAllowPip = isPipSupported && session != null && !hasLoadError
+
+    DisposableEffect(activity, shouldAllowPip, playerSourceRect) {
+        val act = activity ?: return@DisposableEffect onDispose {}
+        if (isPipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                act.setPictureInPictureParams(
+                    buildPipParams(
+                        sourceRect = playerSourceRect,
+                        autoEnterEnabled = shouldAllowPip,
+                    )
+                )
+            }
+        }
+        onDispose {
+            if (isPipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    act.setPictureInPictureParams(
+                        buildPipParams(
+                            sourceRect = null,
+                            autoEnterEnabled = false,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    DisposableEffect(activity, shouldAllowPip, playerSourceRect) {
+        val act = activity ?: return@DisposableEffect onDispose {}
+        if (!shouldAllowPip || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return@DisposableEffect onDispose {}
+        }
+        val onUserLeaveListener = Runnable {
+            runCatching {
+                act.enterPictureInPictureMode(
+                    buildPipParams(
+                        sourceRect = playerSourceRect,
+                        autoEnterEnabled = false,
+                    )
+                )
+            }
+        }
+        act.addOnUserLeaveHintListener(onUserLeaveListener)
+        onDispose {
+            act.removeOnUserLeaveHintListener(onUserLeaveListener)
+        }
+    }
 
     DisposableEffect(session, runtime, kpId, normalizedInitialType) {
         if (session == null || runtime == null || kpId <= 0L) {
@@ -139,6 +230,13 @@ fun PlayerScreen(
             } else {
                 isLoading = false
                 hasLoadError = true
+                if (isFullScreen) {
+                    isFullScreen = false
+                    activity?.let { act ->
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        setImmersiveMode(act, view, false)
+                    }
+                }
             }
         }
 
@@ -188,6 +286,11 @@ fun PlayerScreen(
                 if (disposed) return
                 isFullScreen = fullScreen
                 activity?.let { act ->
+                    act.requestedOrientation = if (fullScreen) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
                     setImmersiveMode(act, view, fullScreen)
                 }
             }
@@ -218,158 +321,237 @@ fun PlayerScreen(
         onDispose {
             disposed = true
             activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 setImmersiveMode(act, view, false)
             }
             session.close()
         }
     }
 
-    Box(
+    val showChrome = !isFullScreen && !isInPipMode
+    val headerInsets = WindowInsets.statusBars.union(
+        WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    )
+    val viewportInsets = if (showChrome) {
+        WindowInsets.navigationBars.union(
+            WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+        )
+    } else {
+        WindowInsets(0, 0, 0, 0)
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        if (session != null && !hasLoadError) {
-            AndroidView(
-                factory = { ctx ->
-                    GeckoView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        setBackgroundColor(AndroidColor.BLACK)
-                        setSession(session)
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            PlayerCompactHeader(
+                title = movieTitle,
+                showPipButton = shouldAllowPip,
+                showProgress = (isLoading || loadProgress in 1..99) && !hasLoadError,
+                progress = loadProgress,
+                insets = headerInsets,
+                onBackClick = handleBack,
+                onPipClick = {
+                    activity?.let { act ->
+                        runCatching {
+                            act.enterPictureInPictureMode(
+                                buildPipParams(
+                                    sourceRect = playerSourceRect,
+                                    autoEnterEnabled = shouldAllowPip,
+                                )
+                            )
+                        }
                     }
                 },
-                update = { geckoView ->
-                    if (geckoView.session !== session) {
-                        geckoView.setSession(session)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("gecko_player_view"),
             )
         }
 
-        AnimatedVisibility(
-            visible = !isFullScreen && !hasLoadError,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black)
+                .windowInsetsPadding(viewportInsets),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    onClick = handleBack,
-                    color = Color(0xCC111111),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, KinoOutline),
+            if (session != null && !hasLoadError) {
+                AndroidView(
+                    factory = { ctx ->
+                        GeckoView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setBackgroundColor(AndroidColor.BLACK)
+                            setSession(session)
+                        }
+                    },
+                    update = { geckoView ->
+                        if (geckoView.session !== session) {
+                            geckoView.setSession(session)
+                        }
+                    },
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("player_back_button"),
+                        .fillMaxSize()
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            if (bounds.width > 0f && bounds.height > 0f) {
+                                playerSourceRect = bounds.toAndroidRectF().toRect()
+                            }
+                        }
+                        .testTag("gecko_player_view"),
+                )
+            }
+
+            if (hasLoadError) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(KinoBackground)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(max = 360.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back_cd),
-                            tint = KinoTextPrimary,
-                            modifier = Modifier.size(20.dp),
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = KinoAccent,
+                            modifier = Modifier.size(56.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = stringResource(R.string.back_cd),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.player_error_message),
+                            style = MaterialTheme.typography.titleLarge,
                             color = KinoTextPrimary,
+                            textAlign = TextAlign.Center,
                         )
-                    }
-                }
-
-                if (movieTitle.isNotBlank()) {
-                    Surface(
-                        color = Color(0xB3111111),
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, KinoOutline),
-                    ) {
-                        Text(
-                            text = movieTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = KinoTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = onNavigateBack,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KinoAccent,
+                                contentColor = KinoTextPrimary,
+                            ),
                             modifier = Modifier
-                                .widthIn(max = 220.dp)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        if ((isLoading || loadProgress in 1..99) && !hasLoadError) {
-            LinearProgressIndicator(
-                progress = { (loadProgress.coerceIn(0, 100)) / 100f },
-                color = KinoAccent,
-                trackColor = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .testTag("player_progress_indicator"),
-            )
-        }
-
-        if (hasLoadError) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(KinoBackground)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.widthIn(max = 360.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = KinoAccent,
-                        modifier = Modifier.size(56.dp),
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.player_error_message),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = KinoTextPrimary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Button(
-                        onClick = onNavigateBack,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KinoAccent,
-                            contentColor = KinoTextPrimary,
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("player_error_back_button"),
-                    ) {
-                        Text(stringResource(R.string.player_back_to_search))
+                                .minimumInteractiveComponentSize()
+                                .testTag("player_error_back_button"),
+                        ) {
+                            Text(stringResource(R.string.player_back_to_search))
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PlayerCompactHeader(
+    title: String,
+    showPipButton: Boolean,
+    showProgress: Boolean,
+    progress: Int,
+    insets: WindowInsets,
+    onBackClick: () -> Unit,
+    onPipClick: () -> Unit,
+) {
+    Surface(
+        color = KinoSurface,
+        contentColor = KinoTextPrimary,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(insets)
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("player_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.back_cd),
+                        tint = KinoTextPrimary,
+                    )
+                }
+
+                Text(
+                    text = title.ifBlank { stringResource(R.string.app_name) },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = KinoTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                        .testTag("player_title_text"),
+                )
+
+                if (showPipButton) {
+                    IconButton(
+                        onClick = onPipClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("player_pip_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.player_pip_cd),
+                            tint = KinoTextSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (showProgress) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0, 100) / 100f },
+                    color = KinoAccent,
+                    trackColor = KinoOutline,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .testTag("player_progress_indicator"),
+                )
+            } else {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = KinoOutline,
+                )
+            }
+        }
+    }
+}
+
+private fun buildPipParams(
+    sourceRect: AndroidRect?,
+    autoEnterEnabled: Boolean,
+): PictureInPictureParams {
+    val builder = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(16, 9))
+    if (sourceRect != null && !sourceRect.isEmpty) {
+        builder.setSourceRectHint(sourceRect)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        builder.setAutoEnterEnabled(autoEnterEnabled)
+    }
+    return builder.build()
 }
 
 private fun setImmersiveMode(
@@ -388,8 +570,8 @@ private fun setImmersiveMode(
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext.findComponentActivity()
     else -> null
 }
