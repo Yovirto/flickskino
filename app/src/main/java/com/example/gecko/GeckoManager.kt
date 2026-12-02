@@ -10,6 +10,7 @@ import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -47,6 +48,12 @@ class GeckoManager(private val appContext: Context) {
     )
     val diagnostics: StateFlow<GeckoDiagnosticsState> = _diagnostics.asStateFlow()
 
+    private val _detectedStream = MutableStateFlow<DetectedStream?>(null)
+    val detectedStream: StateFlow<DetectedStream?> = _detectedStream.asStateFlow()
+
+    @Volatile
+    private var bridgePort: WebExtension.Port? = null
+
     fun initializeRuntime() {
         if (_runtime != null) return
 
@@ -75,6 +82,7 @@ class GeckoManager(private val appContext: Context) {
             )
 
             ensureUBlockInstalled(geckoRuntime, assetPresent)
+            ensureStreamBridgeInstalled(geckoRuntime)
         } catch (t: Throwable) {
             debugLog("GeckoRuntime initialization failed: ${t.message}", t)
             _diagnostics.value = _diagnostics.value.copy(
@@ -198,6 +206,83 @@ class GeckoManager(private val appContext: Context) {
             )
     }
 
+    private fun ensureStreamBridgeInstalled(geckoRuntime: GeckoRuntime) {
+        try {
+            geckoRuntime.webExtensionController
+                .ensureBuiltIn(STREAM_BRIDGE_URI, STREAM_BRIDGE_ID)
+                .accept(
+                    { ext ->
+                        if (ext != null) {
+                            attachStreamBridgeDelegate(ext)
+                            debugLog("stream_bridge installed: ${ext.id}")
+                            refreshExtensions()
+                        }
+                    },
+                    { error ->
+                        debugLog("stream_bridge install failed: $error")
+                    },
+                )
+        } catch (t: Throwable) {
+            debugLog("ensureStreamBridgeInstalled failed: ${t.message}", t)
+        }
+    }
+
+    private fun attachStreamBridgeDelegate(extension: WebExtension) {
+        val messageDelegate = object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                bridgePort = port
+                port.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(
+                        message: Any,
+                        port: WebExtension.Port,
+                    ) {
+                        handleBridgeMessage(message)
+                    }
+
+                    override fun onDisconnect(port: WebExtension.Port) {
+                        if (bridgePort === port) {
+                            bridgePort = null
+                        }
+                    }
+                })
+            }
+
+            override fun onMessage(
+                nativeApp: String,
+                message: Any,
+                sender: WebExtension.MessageSender,
+            ): GeckoResult<Any>? {
+                handleBridgeMessage(message)
+                return null
+            }
+        }
+        extension.setMessageDelegate(messageDelegate, STREAM_BRIDGE_NATIVE_APP)
+    }
+
+    private fun handleBridgeMessage(message: Any) {
+        val json = when (message) {
+            is JSONObject -> message
+            is Map<*, *> -> JSONObject(message)
+            else -> return
+        }
+        val stream = StreamUrlClassifier.parseFromJson(json) ?: return
+        debugLog("Detected stream (${stream.mimeType}): ${stream.url}")
+        _detectedStream.value = stream
+    }
+
+    fun clearDetectedStream() {
+        _detectedStream.value = null
+    }
+
+    fun pauseWebMedia() {
+        runCatching {
+            val payload = JSONObject().put("type", "pause_web_videos")
+            bridgePort?.postMessage(payload)
+        }.onFailure { t ->
+            debugLog("Failed to pause web media: ${t.message}")
+        }
+    }
+
     fun refreshExtensions() {
         val controller = _runtime?.webExtensionController ?: return
         controller.list().accept(
@@ -261,5 +346,8 @@ class GeckoManager(private val appContext: Context) {
         private const val UBO_ASSET_NAME = "ublock_origin.xpi"
         private const val UBO_ASSET_URI = "resource://android/assets/$UBO_ASSET_NAME"
         private const val UBO_EXTENSION_ID = "uBlock0@raymondhill.net"
+        private const val STREAM_BRIDGE_URI = "resource://android/assets/stream_bridge/"
+        private const val STREAM_BRIDGE_ID = "stream-bridge@kinokino.app"
+        private const val STREAM_BRIDGE_NATIVE_APP = "kinokino_bridge"
     }
 }

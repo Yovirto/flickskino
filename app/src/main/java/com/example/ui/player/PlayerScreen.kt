@@ -10,7 +10,9 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Rect as AndroidRect
 import android.os.Build
 import android.util.Rational
+import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +20,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,10 +42,12 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,10 +86,13 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.network.MirrorUrlBuilder
+import com.example.gecko.DetectedStream
 import com.example.gecko.GeckoManager
 import com.example.ui.theme.KinoAccent
+import com.example.ui.theme.KinoAccentSoft
 import com.example.ui.theme.KinoBackground
 import com.example.ui.theme.KinoOutline
 import com.example.ui.theme.KinoSurface
@@ -117,8 +126,11 @@ fun PlayerScreen(
         MirrorUrlBuilder.normalizeMediaType(initialMediaType)
     }
 
+    val detectedStream by geckoManager.detectedStream.collectAsStateWithLifecycle()
+
     var canGoBack by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
-    var isFullScreen by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
+    var webFullScreen by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
+    var nativeFullScreen by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
     var isInPipMode by remember {
         mutableStateOf(activity?.isInPictureInPictureMode == true)
     }
@@ -126,21 +138,73 @@ fun PlayerScreen(
     var isLoading by remember(kpId, normalizedInitialType) { mutableStateOf(true) }
     var hasLoadError by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
     var playerSourceRect by remember { mutableStateOf<AndroidRect?>(null) }
+    var pipAspectRatio by remember(kpId, normalizedInitialType) { mutableStateOf(Rational(16, 9)) }
+
+    var isNativeMode by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
+    var activeStream by remember(kpId, normalizedInitialType) { mutableStateOf<DetectedStream?>(null) }
+    var dismissedStreamUrl by remember(kpId, normalizedInitialType) { mutableStateOf<String?>(null) }
+    var failedStreamUrls by remember(kpId, normalizedInitialType) { mutableStateOf(emptySet<String>()) }
 
     val session = remember(runtime, kpId, normalizedInitialType) {
         if (runtime != null) GeckoSession() else null
     }
 
+    val effectiveFullScreen = if (isNativeMode) nativeFullScreen else webFullScreen
+
     val handleBack = {
         val activeSession = session
         when {
-            activeSession != null && isFullScreen -> activeSession.exitFullScreen()
-            activeSession != null && canGoBack -> activeSession.goBack()
-            else -> onNavigateBack()
+            isNativeMode && nativeFullScreen -> {
+                nativeFullScreen = false
+            }
+
+            isNativeMode -> {
+                onNavigateBack()
+            }
+
+            activeSession != null && webFullScreen -> {
+                activeSession.exitFullScreen()
+            }
+
+            activeSession != null && canGoBack -> {
+                activeSession.goBack()
+            }
+
+            else -> {
+                onNavigateBack()
+            }
         }
     }
 
     BackHandler(onBack = handleBack)
+
+    // Automatically switch to Media3 ExoPlayer when GeckoView intercepts a playable stream
+    LaunchedEffect(detectedStream, failedStreamUrls, dismissedStreamUrl, hasLoadError) {
+        val candidate = detectedStream ?: return@LaunchedEffect
+        if (hasLoadError) return@LaunchedEffect
+        if (candidate.url in failedStreamUrls) return@LaunchedEffect
+        if (candidate.url == dismissedStreamUrl) return@LaunchedEffect
+
+        val shouldCarryFullScreen = webFullScreen
+        if (shouldCarryFullScreen) {
+            nativeFullScreen = true
+            session?.exitFullScreen()
+        }
+        activeStream = candidate
+        isNativeMode = true
+        geckoManager.pauseWebMedia()
+    }
+
+    // Apply orientation and immersive system bar state consistently across web and native modes
+    LaunchedEffect(activity, effectiveFullScreen) {
+        val act = activity ?: return@LaunchedEffect
+        act.requestedOrientation = if (effectiveFullScreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        setImmersiveMode(act, view, effectiveFullScreen)
+    }
 
     DisposableEffect(activity) {
         val act = activity ?: return@DisposableEffect onDispose {}
@@ -155,13 +219,14 @@ fun PlayerScreen(
 
     val shouldAllowPip = isPipSupported && session != null && !hasLoadError
 
-    DisposableEffect(activity, shouldAllowPip, playerSourceRect) {
+    DisposableEffect(activity, shouldAllowPip, playerSourceRect, pipAspectRatio) {
         val act = activity ?: return@DisposableEffect onDispose {}
         if (isPipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 act.setPictureInPictureParams(
                     buildPipParams(
                         sourceRect = playerSourceRect,
+                        aspectRatio = pipAspectRatio,
                         autoEnterEnabled = shouldAllowPip,
                     )
                 )
@@ -173,6 +238,7 @@ fun PlayerScreen(
                     act.setPictureInPictureParams(
                         buildPipParams(
                             sourceRect = null,
+                            aspectRatio = Rational(16, 9),
                             autoEnterEnabled = false,
                         )
                     )
@@ -181,7 +247,7 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(activity, shouldAllowPip, playerSourceRect) {
+    DisposableEffect(activity, shouldAllowPip, playerSourceRect, pipAspectRatio) {
         val act = activity ?: return@DisposableEffect onDispose {}
         if (!shouldAllowPip || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return@DisposableEffect onDispose {}
@@ -191,6 +257,7 @@ fun PlayerScreen(
                 act.enterPictureInPictureMode(
                     buildPipParams(
                         sourceRect = playerSourceRect,
+                        aspectRatio = pipAspectRatio,
                         autoEnterEnabled = false,
                     )
                 )
@@ -203,10 +270,14 @@ fun PlayerScreen(
     }
 
     DisposableEffect(session, runtime, kpId, normalizedInitialType) {
+        geckoManager.clearDetectedStream()
+
         if (session == null || runtime == null || kpId <= 0L) {
             hasLoadError = true
             isLoading = false
-            return@DisposableEffect onDispose {}
+            return@DisposableEffect onDispose {
+                geckoManager.clearDetectedStream()
+            }
         }
 
         var disposed = false
@@ -230,13 +301,9 @@ fun PlayerScreen(
             } else {
                 isLoading = false
                 hasLoadError = true
-                if (isFullScreen) {
-                    isFullScreen = false
-                    activity?.let { act ->
-                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        setImmersiveMode(act, view, false)
-                    }
-                }
+                isNativeMode = false
+                webFullScreen = false
+                nativeFullScreen = false
             }
         }
 
@@ -284,15 +351,7 @@ fun PlayerScreen(
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 if (disposed) return
-                isFullScreen = fullScreen
-                activity?.let { act ->
-                    act.requestedOrientation = if (fullScreen) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
-                    setImmersiveMode(act, view, fullScreen)
-                }
+                webFullScreen = fullScreen
             }
         }
 
@@ -320,6 +379,7 @@ fun PlayerScreen(
 
         onDispose {
             disposed = true
+            geckoManager.clearDetectedStream()
             activity?.let { act ->
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 setImmersiveMode(act, view, false)
@@ -328,11 +388,30 @@ fun PlayerScreen(
         }
     }
 
-    val showChrome = !isFullScreen && !isInPipMode
+    val enterPip: () -> Unit = {
+        activity?.let { act ->
+            runCatching {
+                act.enterPictureInPictureMode(
+                    buildPipParams(
+                        sourceRect = playerSourceRect,
+                        aspectRatio = pipAspectRatio,
+                        autoEnterEnabled = shouldAllowPip,
+                    )
+                )
+            }
+        }
+    }
+
+    val canReturnToNative = !isNativeMode &&
+        activeStream != null &&
+        activeStream?.url !in failedStreamUrls &&
+        !hasLoadError
+
+    val showWebChrome = !isNativeMode && !webFullScreen && !isInPipMode
     val headerInsets = WindowInsets.statusBars.union(
         WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     )
-    val viewportInsets = if (showChrome) {
+    val webViewportInsets = if (showWebChrome) {
         WindowInsets.navigationBars.union(
             WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
         )
@@ -340,115 +419,159 @@ fun PlayerScreen(
         WindowInsets(0, 0, 0, 0)
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        AnimatedVisibility(
-            visible = showChrome,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            PlayerCompactHeader(
-                title = movieTitle,
-                showPipButton = shouldAllowPip,
-                showProgress = (isLoading || loadProgress in 1..99) && !hasLoadError,
-                progress = loadProgress,
-                insets = headerInsets,
-                onBackClick = handleBack,
-                onPipClick = {
-                    activity?.let { act ->
-                        runCatching {
-                            act.enterPictureInPictureMode(
-                                buildPipParams(
-                                    sourceRect = playerSourceRect,
-                                    autoEnterEnabled = shouldAllowPip,
-                                )
-                            )
-                        }
-                    }
-                },
-            )
-        }
-
-        Box(
+        // Keep GeckoView session alive (hidden via View.GONE when native ExoPlayer is active)
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(Color.Black)
-                .windowInsetsPadding(viewportInsets),
+                .fillMaxSize()
+                .background(Color.Black),
         ) {
-            if (session != null && !hasLoadError) {
-                AndroidView(
-                    factory = { ctx ->
-                        GeckoView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            setBackgroundColor(AndroidColor.BLACK)
-                            setSession(session)
-                        }
+            AnimatedVisibility(
+                visible = showWebChrome,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                PlayerCompactHeader(
+                    title = movieTitle,
+                    showPipButton = shouldAllowPip,
+                    showReturnToNativeButton = canReturnToNative,
+                    showProgress = (isLoading || loadProgress in 1..99) && !hasLoadError,
+                    progress = loadProgress,
+                    insets = headerInsets,
+                    onBackClick = handleBack,
+                    onReturnToNativeClick = {
+                        dismissedStreamUrl = null
+                        isNativeMode = true
+                        geckoManager.pauseWebMedia()
                     },
-                    update = { geckoView ->
-                        if (geckoView.session !== session) {
-                            geckoView.setSession(session)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onGloballyPositioned { coordinates ->
-                            val bounds = coordinates.boundsInWindow()
-                            if (bounds.width > 0f && bounds.height > 0f) {
-                                playerSourceRect = bounds.toAndroidRectF().toRect()
-                            }
-                        }
-                        .testTag("gecko_player_view"),
+                    onPipClick = enterPip,
                 )
             }
 
-            if (hasLoadError) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(KinoBackground)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.widthIn(max = 360.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .windowInsetsPadding(webViewportInsets),
+            ) {
+                if (session != null && !hasLoadError) {
+                    AndroidView(
+                        factory = { ctx ->
+                            GeckoView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                setBackgroundColor(AndroidColor.BLACK)
+                                setSession(session)
+                            }
+                        },
+                        update = { geckoView ->
+                            if (geckoView.session !== session) {
+                                geckoView.setSession(session)
+                            }
+                            geckoView.visibility = if (isNativeMode) View.GONE else View.VISIBLE
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coordinates ->
+                                if (!isNativeMode) {
+                                    val bounds = coordinates.boundsInWindow()
+                                    if (bounds.width > 0f && bounds.height > 0f) {
+                                        playerSourceRect = bounds.toAndroidRectF().toRect()
+                                    }
+                                }
+                            }
+                            .testTag("gecko_player_view"),
+                    )
+                }
+
+                if (hasLoadError) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(KinoBackground)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = KinoAccent,
-                            modifier = Modifier.size(56.dp),
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = stringResource(R.string.player_error_message),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = KinoTextPrimary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Button(
-                            onClick = onNavigateBack,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = KinoAccent,
-                                contentColor = KinoTextPrimary,
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("player_error_back_button"),
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.widthIn(max = 360.dp),
                         ) {
-                            Text(stringResource(R.string.player_back_to_search))
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = KinoAccent,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = stringResource(R.string.player_error_message),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = KinoTextPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Button(
+                                onClick = onNavigateBack,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KinoAccent,
+                                    contentColor = KinoTextPrimary,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("player_error_back_button"),
+                            ) {
+                                Text(stringResource(R.string.player_back_to_search))
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // Open-source Media3 ExoPlayer overlay when stream is active
+        val currentNativeStream = activeStream
+        if (isNativeMode && currentNativeStream != null && !hasLoadError) {
+            NativeExoPlayerView(
+                stream = currentNativeStream,
+                movieTitle = movieTitle,
+                activity = activity,
+                isFullScreen = nativeFullScreen,
+                isInPipMode = isInPipMode,
+                isPipSupported = isPipSupported,
+                onBackClick = handleBack,
+                onSwitchToWebClick = {
+                    dismissedStreamUrl = currentNativeStream.url
+                    nativeFullScreen = false
+                    isNativeMode = false
+                },
+                onToggleFullScreen = {
+                    nativeFullScreen = !nativeFullScreen
+                },
+                onPipClick = enterPip,
+                onVideoSizeChanged = { width, height ->
+                    pipAspectRatio = clampPipAspectRatio(width, height)
+                },
+                onSourceRectChanged = { rect ->
+                    playerSourceRect = rect
+                },
+                onPlaybackError = {
+                    failedStreamUrls = failedStreamUrls + currentNativeStream.url
+                    nativeFullScreen = false
+                    isNativeMode = false
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.player_fallback_to_web_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
         }
     }
 }
@@ -457,10 +580,12 @@ fun PlayerScreen(
 private fun PlayerCompactHeader(
     title: String,
     showPipButton: Boolean,
+    showReturnToNativeButton: Boolean,
     showProgress: Boolean,
     progress: Int,
     insets: WindowInsets,
     onBackClick: () -> Unit,
+    onReturnToNativeClick: () -> Unit,
     onPipClick: () -> Unit,
 ) {
     Surface(
@@ -503,6 +628,37 @@ private fun PlayerCompactHeader(
                         .testTag("player_title_text"),
                 )
 
+                if (showReturnToNativeButton) {
+                    Surface(
+                        onClick = onReturnToNativeClick,
+                        color = KinoAccentSoft,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, KinoAccent),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("player_return_to_native_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = KinoTextPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.player_return_to_native),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KinoTextPrimary,
+                            )
+                        }
+                    }
+                }
+
                 if (showPipButton) {
                     IconButton(
                         onClick = onPipClick,
@@ -539,12 +695,23 @@ private fun PlayerCompactHeader(
     }
 }
 
+private fun clampPipAspectRatio(width: Int, height: Int): Rational {
+    if (width <= 0 || height <= 0) return Rational(16, 9)
+    val ratio = width.toDouble() / height.toDouble()
+    return when {
+        ratio > 2.35 -> Rational(235, 100)
+        ratio < (1.0 / 2.35) -> Rational(100, 235)
+        else -> Rational(width, height)
+    }
+}
+
 private fun buildPipParams(
     sourceRect: AndroidRect?,
+    aspectRatio: Rational,
     autoEnterEnabled: Boolean,
 ): PictureInPictureParams {
     val builder = PictureInPictureParams.Builder()
-        .setAspectRatio(Rational(16, 9))
+        .setAspectRatio(aspectRatio)
     if (sourceRect != null && !sourceRect.isEmpty) {
         builder.setSourceRectHint(sourceRect)
     }
