@@ -4,7 +4,17 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Тег релиза (например, v1.0.0). Если указан — APK прикрепляются к GitHub Release'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -36,13 +46,52 @@ jobs:
       - name: Fetch signed uBlock Origin XPI
         run: bash tools/update-ublock.sh
 
-      - name: Build Debug APK & Run Unit Tests
+      - name: Build split APKs & run unit tests
+        id: build
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug testDebugUnitTest
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Release keystore найден — собираю подписанные release APK"
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            ./gradlew assembleRelease testDebugUnitTest
+            echo "apk_dir=app/build/outputs/apk/release" >> "$GITHUB_OUTPUT"
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "Секреты release keystore не заданы — собираю debug APK"
+            ./gradlew assembleDebug testDebugUnitTest
+            echo "apk_dir=app/build/outputs/apk/debug" >> "$GITHUB_OUTPUT"
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload Debug APK
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KinoKino-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: KinoKino-${{ steps.build.outputs.build_type }}-apks
+          path: ${{ steps.build.outputs.apk_dir }}/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          APK_DIR: ${{ steps.build.outputs.apk_dir }}
+        run: |
+          shopt -s nullglob
+          APKS=("$APK_DIR"/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "APK files not found in $APK_DIR" >&2
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${APKS[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${APKS[@]}" \
+              --title "KinoKino $RELEASE_TAG" \
+              --generate-notes
+          fi

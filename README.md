@@ -32,10 +32,22 @@ bash tools/update-ublock.sh
 
 ### CI (GitHub Actions)
 
-Workflow `.github/workflows/android.yml` запускается на `push` в `main` и вручную через `workflow_dispatch`:
+Workflow `.github/workflows/android.yml` запускается на `push` в `main`, на `push` тегов `v*` и вручную через `workflow_dispatch`:
 1. Загружает последний подписанный `.firefox.signed.xpi` через `bash tools/update-ublock.sh`.
-2. Выполняет `./gradlew assembleDebug testDebugUnitTest`.
-3. Публикует артефакт `KinoKino-debug-apk`.
+2. Собирает split-APK по ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, без universal APK) и прогоняет `testDebugUnitTest`.
+   - Если заданы секреты `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD` — выполняется `assembleRelease` с подписью release-ключом (alias ключа в keystore должен быть `upload`).
+   - Иначе собирается debug-вариант.
+3. Публикует APK как артефакт `KinoKino-<build_type>-apks`.
+4. При запуске по тегу `v*` (или если вручную указан `release_tag`) создаёт или дополняет GitHub Release и прикрепляет к нему все split-APK.
+
+### Релиз
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+После этого workflow создаст GitHub Release `v1.0.0` с APK для каждой архитектуры. Для подписанных release-APK добавьте в **Settings → Secrets and variables → Actions** секреты `RELEASE_KEYSTORE_BASE64` (base64 от keystore), `STORE_PASSWORD` и `KEY_PASSWORD`. Debug-сборки подписываются keystore, который CI генерирует заново при каждом запуске (если в репозитории нет `debug.keystore.base64`), поэтому для обновления приложения поверх предыдущей установки нужен стабильный ключ.
 
 ## Обновление uBlock Origin
 
