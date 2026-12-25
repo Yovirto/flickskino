@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,14 +33,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +56,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -70,36 +70,34 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.MovieItem
+import com.example.ui.components.MovieGridCard
 import com.example.ui.theme.KinoAccent
 import com.example.ui.theme.KinoBackground
-import com.example.ui.theme.KinoGold
 import com.example.ui.theme.KinoOutline
 import com.example.ui.theme.KinoSurface
 import com.example.ui.theme.KinoSurfaceElevated
 import com.example.ui.theme.KinoTextMuted
 import com.example.ui.theme.KinoTextPrimary
 import com.example.ui.theme.KinoTextSecondary
-import java.util.Locale
 
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
     onMovieClick: (MovieItem) -> Unit,
+    onWatchlistClick: () -> Unit,
     onAboutClick: () -> Unit,
     onDiagnosticsClick: () -> Unit,
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val watchlistIds by viewModel.watchlistIds.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
     Scaffold(
@@ -112,6 +110,8 @@ fun SearchScreen(
                 .padding(innerPadding),
         ) {
             SearchTopHeader(
+                watchlistCount = watchlistIds.size,
+                onWatchlistClick = onWatchlistClick,
                 onAboutClick = onAboutClick,
                 onDiagnosticsClick = onDiagnosticsClick,
             )
@@ -222,9 +222,13 @@ fun SearchScreen(
                         ) { item ->
                             MovieGridCard(
                                 item = item,
+                                isInWatchlist = item.id in watchlistIds,
                                 onClick = {
                                     focusManager.clearFocus()
                                     onMovieClick(item)
+                                },
+                                onToggleWatchlist = {
+                                    viewModel.toggleWatchlist(item)
                                 },
                             )
                         }
@@ -237,6 +241,8 @@ fun SearchScreen(
 
 @Composable
 private fun SearchTopHeader(
+    watchlistCount: Int,
+    onWatchlistClick: () -> Unit,
     onAboutClick: () -> Unit,
     onDiagnosticsClick: () -> Unit,
 ) {
@@ -265,6 +271,34 @@ private fun SearchTopHeader(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onWatchlistClick,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("watchlist_button"),
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (watchlistCount > 0) {
+                            Badge(
+                                containerColor = KinoAccent,
+                                contentColor = KinoTextPrimary,
+                            ) {
+                                Text(
+                                    text = if (watchlistCount > 99) "99+" else watchlistCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Bookmarks,
+                        contentDescription = stringResource(R.string.watchlist_title),
+                        tint = if (watchlistCount > 0) KinoAccent else KinoTextSecondary,
+                    )
+                }
+            }
             if (BuildConfig.DEBUG) {
                 IconButton(
                     onClick = onDiagnosticsClick,
@@ -494,123 +528,4 @@ private fun ErrorSearchContent(
     }
 }
 
-@Composable
-private fun MovieGridCard(
-    item: MovieItem,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("movie_card_${item.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = KinoSurface),
-        border = BorderStroke(1.dp, KinoOutline),
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp)
-                    .background(KinoSurfaceElevated),
-            ) {
-                if (!item.posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = item.posterUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Movie,
-                            contentDescription = item.title,
-                            tint = KinoTextMuted,
-                            modifier = Modifier.size(40.dp),
-                        )
-                    }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0xCC111111)),
-                            ),
-                        ),
-                )
-
-                item.rating?.let { rating ->
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp),
-                        color = Color(0xCC111111),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color(0x40FFB800)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = KinoGold,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.1f", rating),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = KinoTextPrimary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = KinoTextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                val metaText = formatMovieMeta(item.year, item.rating)
-                if (metaText.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = metaText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = KinoTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun formatMovieMeta(year: Int?, rating: Double?): String {
-    val parts = buildList {
-        if (year != null) add(year.toString())
-        if (rating != null) add("⭐ ${String.format(Locale.US, "%.1f", rating)}")
-    }
-    return parts.joinToString(" · ")
-}

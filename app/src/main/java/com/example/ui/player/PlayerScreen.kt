@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -87,8 +89,11 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.MovieItem
 import com.example.data.network.MirrorUrlBuilder
+import com.example.data.watchlist.WatchlistRepository
 import com.example.gecko.GeckoManager
 import com.example.ui.theme.KinoAccent
 import com.example.ui.theme.KinoBackground
@@ -116,7 +121,11 @@ fun PlayerScreen(
     initialMediaType: String,
     movieTitle: String,
     geckoManager: GeckoManager,
+    watchlistRepository: WatchlistRepository,
     onNavigateBack: () -> Unit,
+    movieYear: Int? = null,
+    movieRating: Double? = null,
+    moviePosterUrl: String? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -131,6 +140,27 @@ fun PlayerScreen(
 
     val normalizedInitialType = remember(initialMediaType) {
         MirrorUrlBuilder.normalizeMediaType(initialMediaType)
+    }
+
+    val watchlistItems by watchlistRepository.items.collectAsStateWithLifecycle()
+    val isInWatchlist = watchlistItems.any { it.id == kpId }
+    val showWatchlistButton = kpId > 0L && movieTitle.isNotBlank()
+    val onToggleWatchlist: () -> Unit = {
+        if (isInWatchlist) {
+            watchlistRepository.remove(kpId)
+        } else if (showWatchlistButton) {
+            watchlistRepository.add(
+                MovieItem(
+                    id = kpId,
+                    title = movieTitle,
+                    originalTitle = null,
+                    year = movieYear,
+                    rating = movieRating,
+                    posterUrl = moviePosterUrl,
+                    mediaType = normalizedInitialType,
+                )
+            )
+        }
     }
 
     var canGoBack by remember(kpId, normalizedInitialType) { mutableStateOf(false) }
@@ -533,6 +563,8 @@ fun PlayerScreen(
             PlayerHeader(
                 title = movieTitle,
                 isOverlay = isLandscape,
+                showWatchlistButton = showWatchlistButton,
+                isInWatchlist = isInWatchlist,
                 showPipButton = shouldAllowPip,
                 showRefreshButton = session != null,
                 showFullscreenButton = session != null && !hasLoadError,
@@ -540,6 +572,7 @@ fun PlayerScreen(
                 progress = loadProgress,
                 insets = headerInsets,
                 onBackClick = handleBack,
+                onWatchlistClick = onToggleWatchlist,
                 onRefreshClick = { reloadHandle.action?.invoke() },
                 onFullscreenClick = { manualFullScreen = true },
                 onPipClick = enterPip,
@@ -573,6 +606,8 @@ fun PlayerScreen(
 private fun PlayerHeader(
     title: String,
     isOverlay: Boolean,
+    showWatchlistButton: Boolean,
+    isInWatchlist: Boolean,
     showPipButton: Boolean,
     showRefreshButton: Boolean,
     showFullscreenButton: Boolean,
@@ -580,6 +615,7 @@ private fun PlayerHeader(
     progress: Int,
     insets: WindowInsets,
     onBackClick: () -> Unit,
+    onWatchlistClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onFullscreenClick: () -> Unit,
     onPipClick: () -> Unit,
@@ -623,6 +659,31 @@ private fun PlayerHeader(
                         .padding(horizontal = 8.dp)
                         .testTag("player_title_text"),
                 )
+
+                if (showWatchlistButton) {
+                    IconButton(
+                        onClick = onWatchlistClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("player_watchlist_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isInWatchlist) {
+                                Icons.Rounded.Bookmark
+                            } else {
+                                Icons.Rounded.BookmarkBorder
+                            },
+                            contentDescription = stringResource(
+                                if (isInWatchlist) {
+                                    R.string.watchlist_remove_cd
+                                } else {
+                                    R.string.watchlist_add_cd
+                                },
+                            ),
+                            tint = if (isInWatchlist) KinoAccent else KinoTextSecondary,
+                        )
+                    }
+                }
 
                 if (showRefreshButton) {
                     IconButton(

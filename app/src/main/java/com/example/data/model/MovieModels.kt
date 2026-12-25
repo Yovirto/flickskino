@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class MovieItem(
     val id: Long,
     val title: String,

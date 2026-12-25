@@ -17,6 +17,12 @@
     <string name="player_refresh_cd">Обновить страницу</string>
     <string name="player_fullscreen_cd">Во весь экран</string>
     <string name="player_show_controls_cd">Показать элементы управления</string>
+    <string name="watchlist_title">Планирую посмотреть</string>
+    <string name="watchlist_add_cd">Добавить в «Планирую посмотреть»</string>
+    <string name="watchlist_remove_cd">Убрать из «Планирую посмотреть»</string>
+    <string name="watchlist_empty_title">Список пока пуст</string>
+    <string name="watchlist_empty_subtitle">Нажмите на закладку у фильма или сериала в поиске или в плеере — он появится здесь.</string>
+    <string name="watchlist_count">Запланировано: %1$d</string>
     <string name="ubo_not_blocked_toast">Реклама не заблокирована</string>
     <string name="about_title">О приложении</string>
     <string name="diagnostics_title">Диагностика (Debug)</string>

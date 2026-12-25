@@ -5,13 +5,20 @@
 ## Архитектура
 
 - **Язык и UI**: Kotlin, Jetpack Compose, Material Design 3 (тёмная палитра по умолчанию: фон `#111111`, акцент `#FF3B30`, текст `#EEEEEE`).
-- **Навигация**: Navigation Compose (`search` → `player/{kpId}?type=...&title=...`, а также `about` и debug-экран `diagnostics`).
+- **Навигация**: Navigation Compose (`search` → `player/{kpId}?type=...&title=...&year=...&rating=...&poster=...`, `watchlist` → `player/...`, а также `about` и debug-экран `diagnostics`).
+- **Планирую посмотреть**: локальный список избранных тайтлов. Кнопка-закладка есть на карточках результатов поиска и в шапке плеера; экран списка открывается по иконке закладки со счётчиком в шапке поиска. Хранение — `SharedPreferences` (`watchlist`) + JSON через `kotlinx.serialization`, без обращения к сети.
 - **Зависимости**: ручной `AppContainer` в `KinoKinoApplication` без DI-фреймворков.
 - **Сеть**: OkHttp 4.x (`timeout 20s`, 3 ретрая с exponential backoff `1s/2s/4s` для `IOException`/`429`/`5xx`, мгновенный отказ на `404`), парсинг через `kotlinx.serialization` (`ignoreUnknownKeys = true`).
   - `KinopoiskSuggestApi` — поиск тайтлов, определение типа (`movie` / `series`) и нормализация постеров (`avatars.mds.yandex.net/.../orig`).
   - `MirrorUrlBuilder` — формирование URL зеркала: `https://fixtyflux.cfd/film/<id>/` для фильмов и `https://fixtyflux.cfd/series/<id>/` для сериалов, с одной автоматической переподстановкой типа при ошибке загрузки.
 - **Изображения**: Coil 3 + `coil-network-okhttp`.
 - **Плеер**: `GeckoView` + `GeckoRuntime` (строгая защита от отслеживания `EtpLevel.STRICT`, поддержка полноэкранного режима и автозапуска медиа, цепочка «Назад»: fullscreen → `goBack` → выход к поиску).
+
+## Планирую посмотреть
+
+- Нажмите на иконку закладки на карточке фильма или сериала в результатах поиска либо в шапке плеера — тайтл добавится в список «Планирую посмотреть» (повторное нажатие убирает его).
+- Список открывается по иконке закладки со счётчиком в шапке экрана поиска. Из списка можно сразу открыть тайтл в плеере или удалить его той же кнопкой-закладкой.
+- Список хранится локально в `SharedPreferences` (`watchlist`) в виде JSON (`kotlinx.serialization`), переживает перезапуск приложения и не требует сети. Порядок — сначала недавно добавленные.
 
 ## Сборка
 

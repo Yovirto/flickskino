@@ -16,10 +16,14 @@ import com.example.ui.diagnostics.DiagnosticsScreen
 import com.example.ui.player.PlayerScreen
 import com.example.ui.search.SearchScreen
 import com.example.ui.search.SearchViewModel
+import com.example.ui.watchlist.WatchlistScreen
+import com.example.ui.watchlist.WatchlistViewModel
 
 object KinoRoutes {
     const val SEARCH = "search"
-    const val PLAYER_PATTERN = "player/{kpId}?type={type}&title={title}"
+    const val WATCHLIST = "watchlist"
+    const val PLAYER_PATTERN =
+        "player/{kpId}?type={type}&title={title}&year={year}&rating={rating}&poster={poster}"
     const val ABOUT = "about"
     const val DIAGNOSTICS = "diagnostics"
 
@@ -27,11 +31,26 @@ object KinoRoutes {
         kpId: Long,
         mediaType: String,
         movieTitle: String,
+        year: Int? = null,
+        rating: Double? = null,
+        posterUrl: String? = null,
     ): String {
         return "player/$kpId" +
             "?type=${Uri.encode(mediaType)}" +
-            "&title=${Uri.encode(movieTitle)}"
+            "&title=${Uri.encode(movieTitle)}" +
+            "&year=${year ?: -1}" +
+            "&rating=${rating ?: -1.0}" +
+            "&poster=${Uri.encode(posterUrl.orEmpty())}"
     }
+
+    fun player(movie: MovieItem): String = player(
+        kpId = movie.id,
+        mediaType = movie.mediaType,
+        movieTitle = movie.title,
+        year = movie.year,
+        rating = movie.rating,
+        posterUrl = movie.posterUrl,
+    )
 }
 
 @Composable
@@ -44,18 +63,18 @@ fun KinoNavGraph(container: AppContainer) {
     ) {
         composable(KinoRoutes.SEARCH) {
             val searchViewModel: SearchViewModel = viewModel(
-                factory = SearchViewModel.Factory(container.repository),
+                factory = SearchViewModel.Factory(
+                    repository = container.repository,
+                    watchlistRepository = container.watchlistRepository,
+                ),
             )
             SearchScreen(
                 viewModel = searchViewModel,
                 onMovieClick = { movie ->
-                    navController.navigate(
-                        KinoRoutes.player(
-                            kpId = movie.id,
-                            mediaType = movie.mediaType,
-                            movieTitle = movie.title,
-                        )
-                    )
+                    navController.navigate(KinoRoutes.player(movie))
+                },
+                onWatchlistClick = {
+                    navController.navigate(KinoRoutes.WATCHLIST)
                 },
                 onAboutClick = {
                     navController.navigate(KinoRoutes.ABOUT)
@@ -65,6 +84,21 @@ fun KinoNavGraph(container: AppContainer) {
                         navController.navigate(KinoRoutes.DIAGNOSTICS)
                     }
                 },
+            )
+        }
+
+        composable(KinoRoutes.WATCHLIST) {
+            val watchlistViewModel: WatchlistViewModel = viewModel(
+                factory = WatchlistViewModel.Factory(
+                    watchlistRepository = container.watchlistRepository,
+                ),
+            )
+            WatchlistScreen(
+                viewModel = watchlistViewModel,
+                onMovieClick = { movie ->
+                    navController.navigate(KinoRoutes.player(movie))
+                },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -80,6 +114,18 @@ fun KinoNavGraph(container: AppContainer) {
                     type = NavType.StringType
                     defaultValue = ""
                 },
+                navArgument("year") {
+                    type = NavType.IntType
+                    defaultValue = -1
+                },
+                navArgument("rating") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("poster") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
             ),
         ) { backStackEntry ->
             val args = backStackEntry.arguments
@@ -88,12 +134,19 @@ fun KinoNavGraph(container: AppContainer) {
                 MovieItem.MEDIA_TYPE_MOVIE
             }
             val title = args?.getString("title").orEmpty()
+            val year = args?.getInt("year")?.takeIf { it > 0 }
+            val rating = args?.getString("rating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
+            val posterUrl = args?.getString("poster").orEmpty().ifBlank { null }
 
             PlayerScreen(
                 kpId = kpId,
                 initialMediaType = mediaType,
                 movieTitle = title,
+                movieYear = year,
+                movieRating = rating,
+                moviePosterUrl = posterUrl,
                 geckoManager = container.geckoManager,
+                watchlistRepository = container.watchlistRepository,
                 onNavigateBack = { navController.popBackStack() },
             )
         }

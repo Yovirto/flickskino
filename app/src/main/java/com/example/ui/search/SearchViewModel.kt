@@ -5,16 +5,20 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.KinoRepository
 import com.example.data.model.MovieItem
+import com.example.data.watchlist.WatchlistRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface SearchUiState {
@@ -28,6 +32,7 @@ sealed interface SearchUiState {
 @OptIn(FlowPreview::class)
 class SearchViewModel(
     private val repository: KinoRepository,
+    private val watchlistRepository: WatchlistRepository,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -35,6 +40,14 @@ class SearchViewModel(
 
     private val _uiState = MutableStateFlow<SearchUiState>(SearchUiState.Idle)
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    val watchlistIds: StateFlow<Set<Long>> = watchlistRepository.items
+        .map { items -> items.mapTo(HashSet()) { it.id } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = watchlistRepository.items.value.mapTo(HashSet()) { it.id },
+        )
 
     private val retryTrigger = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
@@ -87,10 +100,17 @@ class SearchViewModel(
         retryTrigger.tryEmit(_query.value)
     }
 
-    class Factory(private val repository: KinoRepository) : ViewModelProvider.Factory {
+    fun toggleWatchlist(item: MovieItem) {
+        watchlistRepository.toggle(item)
+    }
+
+    class Factory(
+        private val repository: KinoRepository,
+        private val watchlistRepository: WatchlistRepository,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SearchViewModel(repository) as T
+            return SearchViewModel(repository, watchlistRepository) as T
         }
     }
 }
