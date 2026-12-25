@@ -1,6 +1,6 @@
 # KinoKino
 
-Нативное Android-приложение для поиска фильмов и сериалов через публичный suggest-API Кинопоиска и просмотра страницы тайтла на зеркале `https://fixtyflux.cfd/` внутри встроенного движка **GeckoView** с забандленным блокировщиком рекламы **uBlock Origin**.
+Нативное Android-приложение (package `io.github.yovirto.kinokino`) для поиска фильмов и сериалов через публичный suggest-API Кинопоиска и просмотра страницы тайтла на зеркале `https://fixtyflux.cfd/` внутри встроенного движка **GeckoView** с забандленным блокировщиком рекламы **uBlock Origin**.
 
 ## Архитектура
 
@@ -25,7 +25,7 @@
 ### Локально
 
 ```bash
-# При клонировании с GitHub: восстановить debug.keystore (игнорируется в .gitignore)
+# Восстановить debug-ключ из репозитория (нужен для подписи debug-сборок)
 base64 -d debug.keystore.base64 > debug.keystore
 
 # Опционально: скачать подписанный XPI uBlock Origin в app/src/main/assets/ublock_origin.xpi
@@ -35,32 +35,42 @@ bash tools/update-ublock.sh
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
+В PowerShell ключ восстанавливается так:
+
+```powershell
+[IO.File]::WriteAllBytes("debug.keystore", [Convert]::FromBase64String((Get-Content -Raw debug.keystore.base64)))
+```
+
+`debug.keystore.base64` — публичный debug-ключ (alias `androiddebugkey`, пароли `android`), одинаковый для локальных и CI-сборок, поэтому debug-APK можно обновлять поверх предыдущих. Сам `debug.keystore` в git не хранится.
+
 Если файл `app/src/main/assets/ublock_origin.xpi` отсутствует, приложение всё равно соберётся и запустится, а при старте покажет однократное уведомление «Реклама не заблокирована».
 
 ### CI (GitHub Actions)
 
 Workflow `.github/workflows/android.yml` запускается на `push` в `main`, на `push` тегов `v*` и вручную через `workflow_dispatch`:
-1. Загружает последний подписанный `.firefox.signed.xpi` через `bash tools/update-ublock.sh`.
-2. Собирает split-APK по ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, без universal APK) и прогоняет `testDebugUnitTest`.
+1. Восстанавливает `debug.keystore` из `debug.keystore.base64`.
+2. Загружает подписанный `.firefox.signed.xpi` закреплённой версии uBlock Origin через `bash tools/update-ublock.sh`.
+3. Собирает split-APK по ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, без universal APK) и прогоняет `testDebugUnitTest`.
    - Если заданы секреты `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD` — выполняется `assembleRelease` с подписью release-ключом (alias ключа в keystore должен быть `upload`).
-   - Иначе собирается debug-вариант.
-3. Публикует APK как артефакт `KinoKino-<build_type>-apks`.
-4. При запуске по тегу `v*` (или если вручную указан `release_tag`) создаёт или дополняет GitHub Release и прикрепляет к нему все split-APK.
+   - Иначе собирается debug-вариант, подписанный стабильным `debug.keystore` из репозитория.
+4. Публикует APK как артефакт `KinoKino-<build_type>-apks`.
+5. При запуске по тегу `v*` (или если вручную указан `release_tag`) создаёт или дополняет GitHub Release и прикрепляет к нему все split-APK.
 
 ### Релиз
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-После этого workflow создаст GitHub Release `v1.0.0` с APK для каждой архитектуры. Для подписанных release-APK добавьте в **Settings → Secrets and variables → Actions** секреты `RELEASE_KEYSTORE_BASE64` (base64 от keystore), `STORE_PASSWORD` и `KEY_PASSWORD`. Debug-сборки подписываются keystore, который CI генерирует заново при каждом запуске (если в репозитории нет `debug.keystore.base64`), поэтому для обновления приложения поверх предыдущей установки нужен стабильный ключ.
+После этого workflow создаст GitHub Release `v1.2.0` с APK для каждой архитектуры. Для подписанных release-APK добавьте в **Settings → Secrets and variables → Actions** секреты `RELEASE_KEYSTORE_BASE64` (base64 от keystore), `STORE_PASSWORD` и `KEY_PASSWORD`. Без них релизы собираются как debug-APK со стабильной подписью.
 
 ## Обновление uBlock Origin
 
-Скрипт `tools/update-ublock.sh` обращается к GitHub Releases репозитория `gorhill/uBlock`, находит последний ассет формата `uBlock0_<version>.firefox.signed.xpi` и сохраняет его в `app/src/main/assets/ublock_origin.xpi`.
+Скрипт `tools/update-ublock.sh` скачивает заранее заданную версию XPI из GitHub Releases репозитория `gorhill/uBlock` (`uBlock0_<version>.firefox.signed.xpi`) и сохраняет её в `app/src/main/assets/ublock_origin.xpi`.
+- Версия закреплена в скрипте (`UBLOCK_VERSION`, сейчас `1.78.2`), чтобы сборки были воспроизводимыми; переопределить можно через `UBLOCK_VERSION=... bash tools/update-ublock.sh` или `bash tools/update-ublock.sh --force --version=...`.
 - По умолчанию пропускает загрузку, если файл уже существует (передайте `--force` для принудительного обновления).
-- При отсутствии сети или ошибке API скрипт выводит предупреждение и завершается с кодом `0`, не ломая сборку.
+- При отсутствии сети или ошибке загрузки скрипт выводит предупреждение и завершается с кодом `0`, не ломая сборку.
 
 На экране **Диагностика** (доступен только в debug-сборке по иконке жучка в верхнем правом углу) отображаются версия GeckoView, наличие `ublock_origin.xpi` и список установленных WebExtensions с их статусом `enabled`.
 

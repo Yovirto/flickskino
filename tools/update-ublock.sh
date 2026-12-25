@@ -1,12 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Pinned uBlock Origin version so every build bundles the same signed XPI.
+# Override with: UBLOCK_VERSION=1.78.2 bash tools/update-ublock.sh
+# or:             bash tools/update-ublock.sh --force --version=1.78.2
+UBLOCK_VERSION="${UBLOCK_VERSION:-1.78.2}"
+
 ASSETS_DIR="app/src/main/assets"
 TARGET_XPI="$ASSETS_DIR/ublock_origin.xpi"
 FORCE=0
 
-if [[ "${1:-}" == "--force" ]]; then
-  FORCE=1
+for arg in "$@"; do
+  case "$arg" in
+    --force)
+      FORCE=1
+      ;;
+    --version=*)
+      UBLOCK_VERSION="${arg#*=}"
+      ;;
+    *)
+      echo "[update-ublock] Unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ ! "$UBLOCK_VERSION" =~ ^[0-9A-Za-z._-]+$ ]]; then
+  echo "[update-ublock] Invalid uBlock Origin version: $UBLOCK_VERSION" >&2
+  exit 2
 fi
 
 mkdir -p "$ASSETS_DIR"
@@ -16,38 +37,11 @@ if [[ -f "$TARGET_XPI" && "$FORCE" -eq 0 ]]; then
   exit 0
 fi
 
-RELEASE_API="https://api.github.com/repos/gorhill/uBlock/releases/latest"
-echo "[update-ublock] Fetching latest uBlock Origin release metadata..."
-
-RELEASE_JSON=""
-if ! RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 \
-  -H "Accept: application/vnd.github+json" \
-  "$RELEASE_API" 2>/dev/null); then
-  echo "[update-ublock] WARNING: Failed to query GitHub API. Continuing without uBlock Origin XPI." >&2
-  exit 0
-fi
-
-ASSET_URL=$(printf '%s' "$RELEASE_JSON" | python3 -c '
-import json, re, sys
-try:
-    data = json.load(sys.stdin)
-    for asset in data.get("assets", []):
-        name = asset.get("name", "")
-        if re.match(r"^uBlock0_.*\.firefox\.signed\.xpi$", name):
-            print(asset.get("browser_download_url", ""))
-            break
-except Exception:
-    pass
-' 2>/dev/null || true)
-
-if [[ -z "$ASSET_URL" ]]; then
-  echo "[update-ublock] WARNING: Signed Firefox XPI asset not found in latest release. Continuing without uBlock Origin XPI." >&2
-  exit 0
-fi
-
+DOWNLOAD_URL="https://github.com/gorhill/uBlock/releases/download/${UBLOCK_VERSION}/uBlock0_${UBLOCK_VERSION}.firefox.signed.xpi"
 TMP_XPI="${TARGET_XPI}.tmp"
-echo "[update-ublock] Downloading $ASSET_URL..."
-if curl -fsSL --connect-timeout 15 --max-time 60 -o "$TMP_XPI" "$ASSET_URL"; then
+
+echo "[update-ublock] Downloading uBlock Origin ${UBLOCK_VERSION}..."
+if curl -fsSL --connect-timeout 15 --max-time 60 -o "$TMP_XPI" "$DOWNLOAD_URL"; then
   mv "$TMP_XPI" "$TARGET_XPI"
   echo "[update-ublock] Saved signed uBlock Origin XPI to $TARGET_XPI"
 else
